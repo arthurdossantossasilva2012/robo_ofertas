@@ -1,8 +1,39 @@
-import requests, json, os
+import requests, json, os, time, hashlib
 
 TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 CANAL = os.environ.get("TELEGRAM_CANAL", "")
+APP_ID = os.environ.get("SHOPEE_APP_ID", "")
+SECRET = os.environ.get("SHOPEE_SECRET", "")
+URL = "https://open-api.affiliate.shopee.com.br/graphql"
 ARQUIVO = "enviados.json"
+
+def chamar_shopee(query):
+    payload = json.dumps({"query": query})
+    ts = str(int(time.time()))
+    texto = APP_ID + ts + payload + SECRET
+    assinatura = hashlib.sha256(texto.encode()).hexdigest()
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"SHA256 Credential={APP_ID}, Timestamp={ts}, Signature={assinatura}",
+    }
+    return requests.post(URL, headers=headers, data=payload).json()
+
+def buscar_produtos():
+    query = "{ productOfferV2(limit: 20) { nodes { productName price offerLink } } }"
+    dados = chamar_shopee(query)
+    try:
+        nodes = dados["data"]["productOfferV2"]["nodes"]
+    except (KeyError, TypeError):
+        print("Erro da Shopee:", dados)
+        return []
+    return [
+        {
+            "nome": n["productName"],
+            "preco": f"{float(n['price']):.2f}".replace(".", ","),
+            "link": n["offerLink"],
+        }
+        for n in nodes
+    ]
 
 def enviar_telegram(texto):
     url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
@@ -24,23 +55,15 @@ def carregar_enviados():
 
 def salvar_enviados(lista):
     with open(ARQUIVO, "w") as f:
-        json.dump(lista, f)
-
-def buscar_produtos():
-    # Por enquanto são exemplos. Depois vem da API da Shopee.
-    return [
-        {"nome": "Fone Bluetooth Sem Fio", "preco": "49,90", "link": "https://shopee.com.br/exemplo1"},
-        {"nome": "Carregador Turbo 20W", "preco": "29,90", "link": "https://shopee.com.br/exemplo2"},
-        {"nome": "Luminária LED de Mesa", "preco": "39,90", "link": "https://shopee.com.br/exemplo3"},
-    ]
+        json.dump(lista[-500:], f)
 
 enviados = carregar_enviados()
 
 for produto in buscar_produtos():
-    if produto["link"] in enviados:
+    if produto["nome"] in enviados:
         continue
     enviar_telegram(formatar_oferta(produto))
-    enviados.append(produto["link"])
+    enviados.append(produto["nome"])
     salvar_enviados(enviados)
     break
 
